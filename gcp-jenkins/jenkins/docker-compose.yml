@@ -1,0 +1,35 @@
+# Jenkins con HTTPS en la VM de Jenkins.
+# Variables en jenkins/.env: JENKINS_HOST, ACME_EMAIL y DOCKER_GID
+#   DOCKER_GID=$(getent group docker | cut -d: -f3)
+services:
+  jenkins:
+    build: .
+    restart: unless-stopped
+    # Acceso al Docker de la VM sin ejecutar Jenkins como root.
+    group_add:
+      - "${DOCKER_GID:?Falta DOCKER_GID (getent group docker | cut -d: -f3)}"
+    volumes:
+      - jenkins-home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  edge:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      JENKINS_HOST: ${JENKINS_HOST:?Falta JENKINS_HOST (jenkins.<tu-dominio>)}
+      ACME_EMAIL: ${ACME_EMAIL:?Falta ACME_EMAIL}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge-data:/data
+      - edge-config:/config
+    depends_on:
+      - jenkins
+
+volumes:
+  jenkins-home:
+  edge-data:
+  edge-config:

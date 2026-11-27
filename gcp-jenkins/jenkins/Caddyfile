@@ -1,0 +1,7 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$JENKINS_HOST} {
+	reverse_proxy jenkins:8080
+}

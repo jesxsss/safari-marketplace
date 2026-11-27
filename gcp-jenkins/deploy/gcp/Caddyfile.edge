@@ -1,0 +1,11 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$TIENDA_HOST} {
+	reverse_proxy proxy:3003
+}
+
+{$ADMIN_HOST} {
+	reverse_proxy proxy:3002
+}

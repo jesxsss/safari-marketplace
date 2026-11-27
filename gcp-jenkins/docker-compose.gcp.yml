@@ -1,0 +1,26 @@
+# Se usa junto a docker-compose.deploy.yml en la VM de GCP:
+#   docker compose -f docker-compose.deploy.yml -f docker-compose.gcp.yml up -d
+# Añade `edge`, el proxy de entrada con HTTPS (Let's Encrypt automático) que en
+# Azure hacía Traefik con Dokploy: tienda -> proxy:3003, admin -> proxy:3002.
+services:
+  edge:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?Falta ACME_EMAIL (correo para Let's Encrypt)}
+      TIENDA_HOST: ${TIENDA_HOST:?Falta TIENDA_HOST (tienda.<tu-dominio>)}
+      ADMIN_HOST: ${ADMIN_HOST:?Falta ADMIN_HOST (admin.<tu-dominio>)}
+    volumes:
+      - ./Caddyfile.edge:/etc/caddy/Caddyfile:ro
+      - edge-data:/data
+      - edge-config:/config
+    depends_on:
+      - proxy
+
+volumes:
+  edge-data:
+  edge-config:

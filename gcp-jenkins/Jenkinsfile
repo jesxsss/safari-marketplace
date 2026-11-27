@@ -1,0 +1,114 @@
+// Pipeline de Safari Marketplace en Jenkins.
+// Construye las cinco imágenes (las mismas que publica el CI de GitHub
+// Actions), las sube a Docker Hub y despliega esa versión en la VM de la
+// aplicación en GCP. Las pruebas de calidad siguen en GitHub Actions.
+//
+// Credenciales que debe tener Jenkins (Manage Jenkins -> Credentials):
+//   dockerhub        Username with password   usuario y token de Docker Hub
+//   safari-app-ssh   SSH Username with key    usuario "deploy" y la llave privada
+//   safari-app-host  Secret text              IP o nombre de la VM de la aplicación
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+    disableConcurrentBuilds()
+    timeout(time: 60, unit: 'MINUTES')
+    buildDiscarder(logRotator(numToKeepStr: '15'))
+  }
+
+  parameters {
+    booleanParam(name: 'DESPLEGAR', defaultValue: true,
+                 description: 'Desplegar en la VM de la aplicación después de publicar las imágenes')
+  }
+
+  environment {
+    DOCKER_BUILDKIT = '1'
+    APP_USER        = 'deploy'
+    APP_DIR         = '/opt/safari'
+    TIENDA_HOST     = 'tienda.jesxs7.com'
+  }
+
+  stages {
+    stage('Preparar') {
+      steps {
+        script { env.IMAGE_TAG = "sha-${env.GIT_COMMIT.take(7)}" }
+        sh 'docker version --format "Docker {{.Server.Version}}" && echo "IMAGE_TAG=$IMAGE_TAG"'
+      }
+    }
+
+    stage('Construir y publicar imágenes') {
+      steps {
+        withCredentials([usernamePassword(credentialsId: 'dockerhub',
+                                          usernameVariable: 'DH_USER',
+                                          passwordVariable: 'DH_PASS')]) {
+          sh '''
+            set -eu
+            # Config de Docker temporal: el login no queda guardado en el servidor.
+            export DOCKER_CONFIG="$(mktemp -d)"
+            trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+            printf '%s' "$DH_PASS" | docker login -u "$DH_USER" --password-stdin
+
+            construir() {
+              nombre="$1"; archivo="$2"; shift 2
+              imagen="$DH_USER/safari-$nombre:$IMAGE_TAG"
+              echo "=== $imagen"
+              docker build --platform linux/amd64 -f "$archivo" -t "$imagen" \
+                --label "org.opencontainers.image.revision=$GIT_COMMIT" "$@" .
+              docker push "$imagen"
+            }
+
+            construir api     apps/api/rest/Dockerfile    --build-arg "GIT_SHA=$GIT_COMMIT"
+            construir shop    apps/shop/Dockerfile
+            construir admin   apps/admin/rest/Dockerfile
+            construir db-init docker/db-init.Dockerfile
+            construir proxy   docker/proxy.Dockerfile
+          '''
+        }
+      }
+    }
+
+    stage('Desplegar en GCP') {
+      when { expression { params.DESPLEGAR } }
+      environment { APP_HOST = credentials('safari-app-host') }
+      steps {
+        sshagent(credentials: ['safari-app-ssh']) {
+          sh '''
+            set -eu
+            OPTS="-o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=20"
+            DEST="$APP_USER@$APP_HOST"
+            C="docker compose -f docker-compose.deploy.yml -f docker-compose.gcp.yml"
+
+            scp $OPTS docker-compose.deploy.yml docker-compose.gcp.yml "$DEST:$APP_DIR/"
+            scp $OPTS deploy/gcp/Caddyfile.edge "$DEST:$APP_DIR/Caddyfile.edge"
+
+            # El .env (secretos) vive solo en la VM; aquí se cambia únicamente IMAGE_TAG.
+            ssh $OPTS "$DEST" "cd $APP_DIR && test -f .env && \
+              sed -i 's/^IMAGE_TAG=.*/IMAGE_TAG=$IMAGE_TAG/' .env && \
+              $C pull && $C up -d --remove-orphans && $C ps"
+          '''
+        }
+      }
+    }
+
+    stage('Comprobar') {
+      when { expression { params.DESPLEGAR } }
+      steps {
+        sh '''
+          set -eu
+          for i in $(seq 1 30); do
+            if curl -fsS "https://$TIENDA_HOST/backend/health" | grep -q "$GIT_COMMIT"; then
+              echo "Versión $IMAGE_TAG en línea"; exit 0
+            fi
+            echo "Esperando la aplicación ($i/30)..."; sleep 10
+          done
+          echo "La aplicación no respondió con la versión esperada"; exit 1
+        '''
+      }
+    }
+  }
+
+  post {
+    always { sh 'docker image prune -f || true' }
+  }
+}
