@@ -79,8 +79,8 @@ pipeline {
             DEST="$APP_USER@$APP_HOST"
             C="docker compose -f docker-compose.deploy.yml -f docker-compose.gcp.yml"
 
-            scp $OPTS docker-compose.deploy.yml docker-compose.gcp.yml "$DEST:$APP_DIR/"
-            scp $OPTS deploy/gcp/Caddyfile.edge "$DEST:$APP_DIR/Caddyfile.edge"
+            scp $OPTS docker-compose.deploy.yml gcp-jenkins/docker-compose.gcp.yml "$DEST:$APP_DIR/"
+            scp $OPTS gcp-jenkins/deploy/gcp/Caddyfile.edge "$DEST:$APP_DIR/Caddyfile.edge"
 
             # El .env (secretos) vive solo en la VM; aquí se cambia únicamente IMAGE_TAG.
             ssh $OPTS "$DEST" "cd $APP_DIR && test -f .env && \
